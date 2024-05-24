@@ -13,12 +13,12 @@ class LFOType(Enum):
 
 
 
-COLORS_DICT = {
+COLORS_DICT_SRC = {
     'DEEPSKY': pygame.Color(0,191,255),
     'SKY': pygame.Color(135,206,235),
     #'SEA': pygame.Color(102,205,170),
-    'SEA': (32,178,170),
-    'SEA_INIT': (32,178,170),
+    'SEA': pygame.Color(32,178,170),
+    'SEA_INIT': pygame.Color(32,178,170),
     'SHORE': pygame.Color(255,255,255,100),
     'SAND': pygame.Color(255,228,181),
     'SAND_SHADOW': pygame.Color(210,180,140),
@@ -45,6 +45,8 @@ COLORS_DICT = {
     'GREY': pygame.Color(100,100,100),
 }
 
+COLORS_DICT = {}
+
 class Accessories(Enum):
     GLASSES = 0
     SHADOW = 1
@@ -59,6 +61,7 @@ class Accessories(Enum):
     GOURMETTE_L = 10
     GOURMETTE_R = 11
     BEARD_SMALL = 12
+    EYEBROWN = 13
 
 
 class LFO:
@@ -125,12 +128,19 @@ def setup(screen, etc):
     boatLFO2 = LFO(-100, gwidth + 150, 1, current=gwidth, direction=-1,type=LFOType.SAW)
     randomCrabLFO = LFO(-100, gwidth + 150, 1, current=-100, direction=1,type=LFOType.SAW, params={'accessories':randomAccessories()})
 
+def setColors(etc):
+    diff = int(etc.knob2 * 255)
+    for k in COLORS_DICT_SRC.keys():
+        newCol = pygame.Color((COLORS_DICT_SRC[k].r + diff)%256, (COLORS_DICT_SRC[k].g + diff)%256, (COLORS_DICT_SRC[k].b + diff)%256)
+        COLORS_DICT[k] = newCol
+
 def draw(screen, etc):
     global travelingLoop, seaLoop, gwidth, gheight, cloudsLoopArray, smartRythmLFO, knobFLO, flipperRotate, flipperHoriz, boatLFO1, boatLFO2, randomCrabLFO
 
     etc.color_picker_bg(etc.knob5)
     knobFLO.step = etc.knob1*0.2
     updateLFO(etc)
+    setColors(etc)
 
     drawBG(screen, etc)
 
@@ -181,7 +191,7 @@ def drawBG(screen, etc):
     centerCoords = (gwidth - 100, 60)
     radius = 30
 
-    COLORS_DICT['SEA'] = (int(COLORS_DICT['SEA_INIT'][0]+seaLoop.current), int(COLORS_DICT['SEA_INIT'][1]+seaLoop.current), int(COLORS_DICT['SEA_INIT'][2]+seaLoop.current))
+    COLORS_DICT['SEA'] = (min(255, max(0, int(COLORS_DICT['SEA_INIT'].r+seaLoop.current)))), min(255, max(0, int(COLORS_DICT['SEA_INIT'].g+seaLoop.current))), min(255, max(0, int(COLORS_DICT['SEA_INIT'].b+seaLoop.current)))
 
     radius = radius + radius*abs(etc.audio_in[0]) / 10000
     jump = abs(etc.audio_in[0]) / 3000
@@ -211,7 +221,7 @@ def drawBG(screen, etc):
 
     drawCrab(screen, etc, (640 + seaLoop.current * 8, 580), [Accessories.GLASSES, Accessories.SHADOW, Accessories.MOUTH, Accessories.GOLDEN_CHAIN, Accessories.MOUSTACHE])
     drawCrab(screen, etc, (440 + seaLoop.current * 8, 500), [Accessories.SHADOW, Accessories.MOUTH, Accessories.CAP])
-    drawCrab(screen, etc, (840 + seaLoop.current * 8, 520), [Accessories.SHADOW, Accessories.MOUTH, Accessories.BEARD_SMALL, Accessories.GOURMETTE_L, Accessories.GOURMETTE_R, Accessories.PIERCING_L, Accessories.PIERCING_R])
+    drawCrab(screen, etc, (840 + seaLoop.current * 8, 520), [Accessories.SHADOW, Accessories.MOUTH, Accessories.BEARD_SMALL, Accessories.GOURMETTE_L, Accessories.GOURMETTE_R, Accessories.PIERCING_L, Accessories.PIERCING_R, Accessories.EYEBROWN])
 
     dawClam(screen, etc, (100, 550), smartRythmLFO.getAdvancement() > 0.5)
     dawClam(screen, etc, (1200, 550), smartRythmLFO.getAdvancement() > 0.5)
@@ -349,6 +359,10 @@ def drawCrab(screen, etc, centerCoords, accessories=[]):
             (centerCoords[0], centerCoords[1] + 10),
             (centerCoords[0] + 4, centerCoords[1] + 5),
         ])
+
+    if (Accessories.EYEBROWN in accessories):
+        pygame.draw.line(screen, COLORS_DICT['BROWN'], (targetGlassesCoord[0] - 20, targetGlassesCoord[1] - 42), (targetGlassesCoord[0] - 10 , targetGlassesCoord[1] - 46), 4)
+        pygame.draw.line(screen, COLORS_DICT['BROWN'], (targetGlassesCoord[0] + 20, targetGlassesCoord[1] - 42), (targetGlassesCoord[0] + 10 , targetGlassesCoord[1] - 46), 4)
 
     if (Accessories.MOUTH in accessories and getAudioInRatio(etc) > 0.15 ):
         pygame.draw.ellipse(screen, COLORS_DICT['WHITE'], (centerCoords[0] - 10, centerCoords[1] - int(getAudioInRatio(etc) * 10), 20, int(getAudioInRatio(etc) * 20)))
