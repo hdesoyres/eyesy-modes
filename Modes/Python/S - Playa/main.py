@@ -1,9 +1,15 @@
+import colorsys
 import os
 import pygame
 import math
 import time
 import random
 from enum import Enum
+
+RHYTHM_BASE_STEP = 1.0
+RHYTHM_PULSE_STEP = 8.0
+RHYTHM_PULSE_THRESHOLD = 0.45
+RHYTHM_PULSE_RESET_THRESHOLD = 0.30
 
 class LFOType(Enum):
     SAW = 0
@@ -113,47 +119,80 @@ class LFO:
 
 
 def setup(screen, etc):
-    global travelingLoop, seaLoop, gwidth, gheight, smartRythmLFO, cloudsLoopArray, knobFLO, flipperRotate, flipperHoriz, boatLFO1, boatLFO2, randomCrabLFO
+    global travelingLoop, seaLoop, gwidth, gheight, smartRythmLFO, cloudsLoopArray, knobFLO, flipperRotate, flipperHoriz, boatLFO1, boatLFO2
+    global crossingCrabs
+    global rhythmPulseActive
+    global waveIntensity, bassSwell
 
     gwidth=1280
     gheight=720
     travelingLoop = LFO(0, gwidth, 1, direction=1,type=LFOType.SAW)
     seaLoop = LFO(-10, 10, 0.3, direction=1,type=LFOType.TRIANGLE)
+    waveIntensity = max(0.0, min(1.0, etc.knob3))
+    bassSwell = 0.0
     cloudsLoopArray = [LFO(0, gwidth, 2, direction=1,type=LFOType.SAW, params={'height':40}), LFO(0, gwidth, 1, current=500, direction=1,type=LFOType.SAW, params={'height':80})]
-    smartRythmLFO = LFO(-10, 10, 1, current=0, direction=1,type=LFOType.TRIANGLE)
+    smartRythmLFO = LFO(-10, 10, RHYTHM_BASE_STEP, current=0, direction=1,type=LFOType.TRIANGLE)
+    rhythmPulseActive = False
     knobFLO = LFO(0, 1, 0.01, current=0, direction=1, type=LFOType.BOOLEAN)
     flipperRotate = LFO(-40, 40, 1, current=0, direction=-1, type=LFOType.SAW)
     flipperHoriz = LFO(-100, gwidth, 2, direction=1,type=LFOType.SAW)
     boatLFO1 = LFO(-100, gwidth, 1, direction=1,type=LFOType.SAW)
     boatLFO2 = LFO(-100, gwidth + 150, 1, current=gwidth, direction=-1,type=LFOType.SAW)
-    randomCrabLFO = LFO(-100, gwidth + 150, 1, current=-100, direction=1,type=LFOType.SAW, params={'accessories':randomAccessories()})
+    crossingCrabs = []
 
 def setColors(etc):
-    diff = int(etc.knob2 * 255)
-    for k in COLORS_DICT_SRC.keys():
-        newCol = pygame.Color((COLORS_DICT_SRC[k].r + diff)%256, (COLORS_DICT_SRC[k].g + diff)%256, (COLORS_DICT_SRC[k].b + diff)%256)
-        COLORS_DICT[k] = newCol
+    knob = max(0.0, min(1.0, etc.knob2))
+    for name, source in COLORS_DICT_SRC.items():
+        hue, lightness, saturation = colorsys.rgb_to_hls(
+            source.r / 255.0, source.g / 255.0, source.b / 255.0
+        )
+        if saturation > 0.0:
+            # Keep the original palette at the midpoint of the knob.
+            if knob <= 0.5:
+                saturation *= knob * 2.0
+            else:
+                saturation += (1.0 - saturation) * (knob - 0.5) * 2.0
+
+        red, green, blue = colorsys.hls_to_rgb(hue, lightness, saturation)
+        COLORS_DICT[name] = pygame.Color(
+            int(round(red * 255)), int(round(green * 255)), int(round(blue * 255)), source.a
+        )
 
 def draw(screen, etc):
-    global travelingLoop, seaLoop, gwidth, gheight, cloudsLoopArray, smartRythmLFO, knobFLO, flipperRotate, flipperHoriz, boatLFO1, boatLFO2, randomCrabLFO
+    global travelingLoop, seaLoop, gwidth, gheight, cloudsLoopArray, smartRythmLFO, knobFLO, flipperRotate, flipperHoriz, boatLFO1, boatLFO2
 
-    etc.color_picker_bg(etc.knob5)
+    # etc.color_picker_bg(etc.knob5)
     knobFLO.step = etc.knob1*0.2
     updateLFO(etc)
     setColors(etc)
 
     drawBG(screen, etc)
 
-def randomAccessories(max=12):
-    accessories = []
-    r = random.randint(0, max)
-#    for i in range(r):
-#        accessories.append(random.choice(list(Accessories)))
+def randomAccessories():
+    available = (
+        Accessories.GLASSES, Accessories.SHADOW, Accessories.HEADPHONES,
+        Accessories.MOUSTACHE, Accessories.MOUTH, Accessories.GOLDEN_CHAIN,
+        Accessories.CAP, Accessories.PIERCING_L, Accessories.GOURMETTE_L,
+        Accessories.GOURMETTE_R, Accessories.BEARD_SMALL, Accessories.EYEBROWN,
+    )
+    return random.sample(available, random.randint(1, 3))
 
-    return accessories
+
+def spawnCrossingCrab():
+    left = -100
+    right = gwidth + 100
+    direction = random.choice((-1, 1))
+    startX = left if direction > 0 else right
+    startY, endY = random.sample(range(510, gheight - 35), 2)
+    crossingCrabs.append(LFO(
+        left, right, 8.0, current=float(startX), direction=direction, type=LFOType.SAW,
+        params={'startY': startY, 'endY': endY, 'accessories': randomAccessories()},
+    ))
 
 def updateLFO(etc):
-    global travelingLoop, seaLoop, cloudsLoopArray, smartRythmLFO, knobFLO, flipperRotate, flipperHoriz, boatLFO1, boatLFO2, randomCrabLFO
+    global travelingLoop, seaLoop, cloudsLoopArray, smartRythmLFO, knobFLO, flipperRotate, flipperHoriz, boatLFO1, boatLFO2
+    global crossingCrabs
+    global rhythmPulseActive
     travelingLoop.update()
 
     for cloudLFO in cloudsLoopArray:
@@ -166,26 +205,72 @@ def updateLFO(etc):
                 cloudsLoopArray.append(LFO(0, gwidth, 0.8 + (random.random()*2), direction=(1 if random.random() > 0.5 else -1),type=LFOType.SAW, params={'height':int(20+random.random()*100)}))
 
     seaLoop.update()
+    updateSwell(etc)
     knobFLO.update()
     flipperRotate.update()
     flipperHoriz.update()
     boatLFO1.update()
     boatLFO2.update()
-    randomCrabLFO.update()
+    for crab in crossingCrabs:
+        crab.update()
+    crossingCrabs = [crab for crab in crossingCrabs if not crab.trigger]
+    for key in getattr(etc, 'effect_triggers', ()):
+        if key == pygame.K_w:
+            spawnCrossingCrab()
 
-    if randomCrabLFO.trigger:
-        randomCrabLFO.params={'accessories':randomAccessories()}
+    audioRatio = getAudioInRatio(etc)
+    if audioRatio <= RHYTHM_PULSE_RESET_THRESHOLD:
+        rhythmPulseActive = False
 
     if etc.audio_trig:
-        smartRythmLFO.step=(math.pow(1+getAudioInRatio(etc)*4,3)/(4*(1+smartRythmLFO.getAdvancement())))
+        smartRythmLFO.step = RHYTHM_BASE_STEP
+        if audioRatio >= RHYTHM_PULSE_THRESHOLD and not rhythmPulseActive:
+            smartRythmLFO.step = RHYTHM_PULSE_STEP
+            rhythmPulseActive = True
+
         smartRythmLFO.update()
+        smartRythmLFO.current = max(smartRythmLFO.start, min(smartRythmLFO.max, smartRythmLFO.current))
 
 
 def getAudioInRatio(etc):
-    return abs(etc.audio_in[0] / 48000.0)
+    return abs(etc.audio_in[0] / 48000.0) * (0.5 + etc.knob5)
+
+
+def updateSwell(etc):
+    global waveIntensity, bassSwell
+
+    targetIntensity = max(0.0, min(1.0, etc.knob3))
+    waveIntensity += 0.15 * (targetIntensity - waveIntensity)
+
+    # Average groups of samples before rectifying to favor low frequencies.
+    samples = etc.audio_in
+    window = 20
+    groupCount = len(samples) // window
+    lowFrequencyLevel = sum(
+        abs(sum(samples[offset:offset + window]) / float(window))
+        for offset in range(0, groupCount * window, window)
+    )
+    bassLevel = min(1.0, lowFrequencyLevel / (16000.0 * max(1, groupCount)))
+    bassSwell = max(bassLevel, bassSwell * 0.84)
+
+
+def drawShore(screen, foregroundY):
+    shoreY = gheight / 4.0 + gheight / 3.0
+    seaLevel = shoreY + waveIntensity * (0.5 * seaLoop.current - 16.0 * bassSwell)
+    waveHeight = waveIntensity * (10.0 + 5.0 * bassSwell)
+    phase = 8.0 * math.pi * travelingLoop.current / gwidth
+    shore = [
+        (x, int(round(seaLevel + waveHeight * math.sin(6.0 * math.pi * x / gwidth - phase))))
+        for x in list(range(0, gwidth, 16)) + [gwidth]
+    ]
+    pygame.draw.polygon(screen, COLORS_DICT['SEA'], [(0, foregroundY), (gwidth, foregroundY)] + shore[::-1])
+    foamHeight = int(round(3.0 + 6.0 * waveIntensity))
+    foamEdge = [(x, y + foamHeight) for x, y in reversed(shore)]
+    pygame.draw.polygon(screen, COLORS_DICT['SHORE'], shore + foamEdge)
+
 
 def drawBG(screen, etc):
-    global travelingLoop, seaLoop, gwidth, gheight, cloudsLoopArray, smartRythmLFO, knobFLO, boatLFO1, boatLFO2, randomCrabLFO
+    global travelingLoop, seaLoop, gwidth, gheight, cloudsLoopArray, smartRythmLFO, knobFLO, boatLFO1, boatLFO2
 
     perpective = etc.knob1
     centerCoords = (gwidth - 100, 60)
@@ -196,12 +281,13 @@ def drawBG(screen, etc):
     radius = radius + radius*abs(etc.audio_in[0]) / 10000
     jump = abs(etc.audio_in[0]) / 3000
 
-    shoreY = gheight / 4 + gheight / 3 + seaLoop.current
+    seaTop = gheight // 3
+    foregroundY = 380
 
-    pygame.draw.rect(screen, COLORS_DICT['SKY'], [0, 0, gwidth, gheight / 3])
+    pygame.draw.rect(screen, COLORS_DICT['SKY'], [0, 0, gwidth, seaTop])
     drawSun(screen, etc, centerCoords, radius)
-    pygame.draw.rect(screen, COLORS_DICT['SAND'], [0, shoreY, gwidth, gheight])
-    pygame.draw.rect(screen, COLORS_DICT['SEA'], [0, gheight / 3, gwidth, gheight / 4 + seaLoop.current])
+    pygame.draw.rect(screen, COLORS_DICT['SEA'], [0, seaTop, gwidth, foregroundY - seaTop])
+    pygame.draw.rect(screen, COLORS_DICT['SAND'], [0, foregroundY, gwidth, gheight - foregroundY])
 
     for cloudLFO in cloudsLoopArray:
         drawCloud(screen, etc, (cloudLFO.current, cloudLFO.params['height'] +jump))
@@ -212,12 +298,11 @@ def drawBG(screen, etc):
     drawSmallBoat(screen, etc, (boatLFO2.current, 220 + knobFLO.value*2), knobFLO)
 
     drawFlipper(screen, etc, (flipperHoriz.current, 250), flipperRotate.current)
-    pygame.draw.rect(screen, COLORS_DICT['SEA'], [0, 290, gwidth, 100])
+    pygame.draw.rect(screen, COLORS_DICT['SEA'], [0, 290, gwidth, foregroundY - 290])
 
     drawCrab(screen, etc, (300 + seaLoop.current * 8, 375), [Accessories.GOLDEN_CHAIN, Accessories.HEADPHONES])
     drawCrab(screen, etc, (980 + seaLoop.current * 8, 372), [Accessories.GLASSES, Accessories.MOUSTACHE])
-    pygame.draw.rect(screen, COLORS_DICT['SEA'], [0, 380, gwidth,  30])
-    pygame.draw.rect(screen, COLORS_DICT['SHORE'], [0, shoreY, gwidth, (seaLoop.max + seaLoop.current) / 2])
+    drawShore(screen, foregroundY)
 
     drawCrab(screen, etc, (640 + seaLoop.current * 8, 580), [Accessories.GLASSES, Accessories.SHADOW, Accessories.MOUTH, Accessories.GOLDEN_CHAIN, Accessories.MOUSTACHE])
     drawCrab(screen, etc, (440 + seaLoop.current * 8, 500), [Accessories.SHADOW, Accessories.MOUTH, Accessories.CAP])
@@ -231,6 +316,12 @@ def drawBG(screen, etc):
     drawWorm(screen,etc, (150, 500), knobFLO)
     drawWorm(screen,etc, (1250, 500), knobFLO)
     drawWorm(screen,etc, (1150, 450), knobFLO)
+
+    for crab in crossingCrabs:
+        startY = crab.params['startY']
+        endY = crab.params['endY']
+        y = startY + (endY - startY) * min(1.0, crab.getAdvancement())
+        drawCrab(screen, etc, (int(crab.current), int(round(y))), crab.params['accessories'])
 
 
 def drawSun(screen, etc, centerCoords, radius):

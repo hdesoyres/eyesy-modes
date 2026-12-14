@@ -1,8 +1,12 @@
 #!/usr/bin/env python
 import argparse
+import errno
 import imp
 import math
+from numbers import Real
 import random
+import socket
+import struct
 import threading
 import wave
 import time
@@ -11,6 +15,7 @@ import alsaaudio
 import pygame
 
 import sound
+from osc_packets import read_osc_packet
 
 POSITIVE_STEP = +0.05
 NEGATIVE_STEP = -0.05
@@ -28,10 +33,48 @@ KNOBS_MAPPINGS = {
 }
 
 
+KNOBS_GAME = [
+    pygame.K_UP, pygame.K_DOWN, pygame.K_RIGHT, pygame.K_LEFT
+]
+
+EFFECT_KEYS = (pygame.K_w, pygame.K_x, pygame.K_c, pygame.K_v, pygame.K_b)
+
+OSC_KNOBS = {
+    'gravity': ('knob1', 'knob2', 'knob3'),
+    'touch0': ('knob4', 'knob5'),
+}
+
+
+def update_osc_knobs(receiver, etc):
+    # Bound the receive work per frame so OSC traffic cannot stall rendering.
+    for _ in range(256):
+        try:
+            packet = receiver.recv(65535)
+        except socket.error as error:
+            if error.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                break
+            raise
+
+        try:
+            for address, values in read_osc_packet(packet):
+                knobs = OSC_KNOBS.get(address.rsplit('/', 1)[-1].lower())
+                if knobs is None or len(values) != len(knobs):
+                    continue
+                if any(isinstance(value, bool) or not isinstance(value, Real)
+                       or math.isnan(value) or math.isinf(value) for value in values):
+                    continue
+                for knob, value in zip(knobs, values):
+                    # ZIG SIM sends gravity in g and touch as signed coordinates.
+                    setattr(etc, knob, (max(-1.0, min(1.0, value)) + 1.0) / 2.0)
+        except (ValueError, struct.error):
+            continue
+
+
 class ETCEmulator:
     # frequency is the number of images per second
-    def __init__(self, mode_name, wav_filename=None, frequency=40):
+    def __init__(self, mode_name, wav_filename=None, frequency=40, osc_receiver=None):
         self.etc = FakeEtc()
+        self.osc_receiver = osc_receiver
         self.main_module = imp.load_source('main', 'Modes/Python/%s/main.py' % mode_name)
         self.delay = 1000.0 / frequency / 1000.0 # delay in miliseconds
         self.next_triger_time = time.time()
@@ -41,7 +84,7 @@ class ETCEmulator:
         self.sound_patcher = ETCSoundPatcher(wav_filename)
 
         # Init PyGame Window
-        self.window = PyGameWindow(self.etc)
+        self.window = PyGameWindow(self.etc, keyboard_knobs=osc_receiver is None)
 
     def start(self):
         # Start sound
@@ -59,9 +102,12 @@ class ETCEmulator:
             sound.recv()
 
             if now > self.next_triger_time:
+                if self.osc_receiver is not None:
+                    update_osc_knobs(self.osc_receiver, self.etc)
                 # Draw mode to screen
                 self.window.screen.fill(self.etc.bg_color)
                 self.main_module.draw(self.window.screen, self.etc)
+                del self.etc.effect_triggers[:]
                 pygame.display.update()
                 self.next_triger_time = now + self.delay
 
@@ -87,6 +133,7 @@ class FakeEtc(object):
         self.knob3 = 0.5
         self.knob4 = 0.5
         self.knob5 = 0.5
+        self.effect_triggers = []  # Key presses waiting for the next frame.
 
         # audio
         self.audio_in = [0] * 100
@@ -166,8 +213,13 @@ class FakeEtc(object):
 
 
 class PyGameWindow:
-    def __init__(self, etc):
+    def __init__(self, etc, keyboard_knobs=True):
         self.etc = etc
+        self.keyboard_knobs = keyboard_knobs
+        self.held_effect_keys = set()
+        etc.input = {}
+        for i in KNOBS_GAME:
+            etc.input[i] = False
         pygame.init()
         window = (etc.xres, etc.yres)
         self.screen = pygame.display.set_mode(window)
@@ -185,10 +237,24 @@ class PyGameWindow:
             if event.type == pygame.KEYDOWN:
                 if event.key in (pygame.K_KP_ENTER, pygame.K_RETURN):
                     self.etc.trig_button = not self.etc.trig_button
-                elif event.key in KNOBS_MAPPINGS:
+                elif self.keyboard_knobs and event.key in KNOBS_MAPPINGS:
                     (knob_name, step) = KNOBS_MAPPINGS[event.key]
                     self.set_knob_value(knob_name, step)
+                elif event.key in KNOBS_GAME:
+                    self.set_extra_knob(event.key, True)
+                elif event.key in EFFECT_KEYS and event.key not in self.held_effect_keys:
+                    self.held_effect_keys.add(event.key)
+                    self.etc.effect_triggers.append(event.key)
+            elif event.type == pygame.KEYUP:
+                self.held_effect_keys.discard(event.key)
+                if event.key in KNOBS_GAME:
+                    self.set_extra_knob(event.key, False)
+            elif event.type == pygame.ACTIVEEVENT and not event.gain and not pygame.key.get_focused():
+                self.held_effect_keys.clear()
         return False
+
+    def set_extra_knob(self, event_value, on):
+        self.etc.input[event_value] = on
 
     def set_knob_value(self, knob_name, step):
         new_value = getattr(self.etc, knob_name) + step
@@ -300,7 +366,23 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Run an ETC emulator playing a mode and optionally a .wav file ')
     parser.add_argument('-m', '--mode', type=str, required=False, default='S - Riton I', help='Name of the mode (default: S - Riton I)')
     parser.add_argument('-w', '--wav', type=str, required=False, default='input/Oxmo Puccino - Balance la sauce.wav', help='Name of the mode (default: None)')
+    parser.add_argument('--port', type=int, help='UDP port for ZIG SIM OSC knob input')
     args = parser.parse_args()
+    if args.port is not None and not 1 <= args.port <= 65535:
+        parser.error('--port must be between 1 and 65535')
 
-    emulator = ETCEmulator(args.mode, args.wav)
-    emulator.start()
+    receiver = None
+    try:
+        if args.port is not None:
+            try:
+                receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                receiver.bind(('0.0.0.0', args.port))
+                receiver.setblocking(False)
+            except socket.error as error:
+                parser.exit(1, 'OSC UDP port %d: %s\n' % (args.port, error))
+
+        emulator = ETCEmulator(args.mode, args.wav, osc_receiver=receiver)
+        emulator.start()
+    finally:
+        if receiver is not None:
+            receiver.close()
