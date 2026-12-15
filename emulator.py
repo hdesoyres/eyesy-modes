@@ -355,6 +355,8 @@ class ETCSoundPatcher:
         if self.reader:
             sound.inp = self.reader
             sound.nb_channels = self.reader.wav_channels
+            sound.pcm_format = (self.reader.frame_rate, self.reader.wav_channels,
+                                self.reader.wav_file.getsampwidth())
             self.reader.start()
 
     def stop(self):

@@ -10,11 +10,14 @@ etc = None
 trig_this_time = 0
 trig_last_time = 0
 sin = [0] * 100
+pcm_format = (11025, 1, 2)  # Sample rate, channels, bytes per sample.
 
 
 def init(etc_object) :
-    global inp, etc, trig_this_time, trig_last_time, sin
+    global inp, etc, trig_this_time, trig_last_time, sin, pcm_format
     etc = etc_object
+    etc.audio_pcm = None
+    pcm_format = (11025, 1, 2)
     #setup alsa for sound in
     # inp = alsaaudio.PCM(alsaaudio.PCM_CAPTURE,alsaaudio.PCM_NONBLOCK)
     inp = alsaaudio.PCM(alsaaudio.PCM_CAPTURE, alsaaudio.PCM_NONBLOCK)
@@ -35,6 +38,8 @@ def recv():
     l, data = inp.read()
     peak = 0
     while l:
+        if etc.audio_pcm is None or data is not etc.audio_pcm[0]:
+            etc.audio_pcm = (data, pcm_format, time.time())
         for i in range(0, 100):
             try :
                 avg = audioop.getsample(data, 2, i * 3)
